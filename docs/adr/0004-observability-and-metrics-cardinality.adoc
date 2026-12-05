@@ -1,0 +1,52 @@
+= ADR-0004: Observability and Metrics Cardinality Discipline
+:status: Accepted
+:date: 2026-12-05
+
+== Context
+
+To run reliably in Kubernetes or container platforms for five years, the service
+needs health probes, Prometheus metrics, and structured logs without exposing
+operational endpoints on the public API listener or creating Prometheus
+cardinality hazards.
+
+Specifically, tracking the number of unique users calling the API is useful
+operationally, but attaching a `user` label to Prometheus counters causes
+unbounded time-series growth and leaks PII into the metrics store.
+
+== Decision
+
+. *Dual-Listener Separation:*
+  * Public API listener on `:8080` (`--listen-addr`) serves only
+    `/api/v1/fibonacci/{n}`.
+  * Internal admin listener on `:9090` (`--metrics-addr`) serves `/metrics`,
+    `/healthz` (liveness), and `/readyz` (readiness, returning `503` during
+    graceful shutdown drain).
+. *Isolated Prometheus Registry:* Instantiate a dedicated `*prometheus.Registry`
+  with Go runtime and process collectors rather than mutating
+  `prometheus.DefaultRegisterer`, ensuring deterministic unit/integration tests
+  and clean isolation.
+. *Bounded Label Cardinality:*
+  * HTTP metrics (`fibonacci_http_requests_total`,
+    `fibonacci_http_request_duration_seconds`) use the static route pattern
+    (`/api/v1/fibonacci/{n}`, `/not-found`, `/method-not-allowed`) rather than
+    raw request paths containing `{n}`.
+  * Domain metrics (`fibonacci_requests_total`, `fibonacci_requested_n`,
+    `fibonacci_auth_rejections_total`) use small, fixed enums (`tier`,
+    `outcome`, `reason`).
+  * Unique users are tracked in memory via SHA-256 hashes capped at `100,000`
+    entries and exposed as two label-free gauges:
+    `fibonacci_unique_users_observed` and
+    `fibonacci_unique_users_tracker_saturated` (`0` or `1`).
+  * Full actor identities remain in structured JSON audit logs (`log/slog`)
+    rather than Prometheus time series.
+
+== Consequences
+
+* `/metrics` and probes cannot be accidentally exposed by public ingress rules
+  targeting `:8080`.
+* Memory usage of the unique-user tracker is strictly bounded (~3.2 MB worst
+  case for 100,000 SHA-256 keys plus map overhead), and raw usernames never
+  appear in `/metrics`.
+* Because the unique-user set is in-memory per replica,
+  `fibonacci_unique_users_observed` resets on pod restart and reflects
+  per-instance unique callers.

@@ -1,0 +1,72 @@
+= ADR-0003: Trusted-Proxy Authentication and Authorization
+:status: Accepted
+:date: 2026-12-05
+
+== Context
+
+In target deployments, an authentication proxy or ingress controller (such as
+Keycloak with `oauth2-proxy`, Envoy, or Traefik `forwardAuth`) terminates TLS,
+validates user tokens, and injects identity headers before forwarding requests
+upstream. The Fibonacci service should participate in this architecture without
+embedding OIDC/JWT validation libraries or coupling to a specific vendor's
+header names or proxy implementation.
+
+Trusting forwarded identity headers unconditionally is a critical
+vulnerability: any client able to connect directly to the service port could
+spoof `X-Forwarded-User` and elevate its privileges.
+
+== Decision
+
+. *Standard, Configurable Identity Headers:* Read identity from
+  `X-Forwarded-User` and `X-Forwarded-Groups` by default, both overridable via
+  `--user-header` / `FIB_USER_HEADER` and `--groups-header` /
+  `FIB_GROUPS_HEADER`. Multiple values and comma-separated group lists are
+  trimmed and deduplicated.
+. *Fail-Closed Trusted-Proxy Boundary:* By default (`--auth-disabled=false`),
+  startup validation requires a non-empty `--trusted-proxy-cidrs` list. On each
+  request:
+  * Parse the immediate TCP peer IP from `r.RemoteAddr` and normalize
+    IPv4-mapped IPv6 addresses via `netip.Addr.Unmap()`.
+  * If the peer IP is missing, unparseable, or not contained in
+    `--trusted-proxy-cidrs`, reject immediately with `403 Forbidden`
+    (`untrusted_proxy`).
+  * If multiple user headers are sent or headers contain ASCII control
+    characters, reject with `400 Bad Request`.
+  * If the user header is empty/missing, reject with `401 Unauthorized`.
+. *Role-Gated Limits and Audit Logging:* Callers whose groups include
+  `--admin-role` (default `admin`) receive `tier=admin` (`admin-max-n`, default
+  `79`); all other authenticated callers receive `tier=user` (`default-max-n`,
+  default `30`). Requests exceeding the caller's tier limit (up to
+  `admin-max-n`) return `403 Forbidden`. Every authentication rejection and
+  Fibonacci access decision emits a structured JSON audit log entry
+  (`audit=true`) containing `request_id`, `actor`, `tier`, `roles`,
+  `requested_n`, `effective_max_n`, `outcome`, `reason`, and `remote_addr`.
+. *Explicit Local Development Escape Hatch:* `--auth-disabled` disables proxy
+  verification for local testing, emits a startup `WARN` log, ignores any
+  forwarded identity headers (so spoofed `admin` headers cannot escalate
+  limits), and enforces `--default-max-n`. It is intentionally CLI-flag-only
+  and *not* mapped to any environment variable (`FIB_*`) so it cannot be
+  accidentally enabled in production via copied `.env` files, Kubernetes
+  ConfigMaps, or Helm values.
+
+== Consequences
+
+* The service fails closed if deployed without `--trusted-proxy-cidrs` or an
+  explicit `--auth-disabled` override.
+* Switching identity proxies (for example, from Traefik to Envoy or
+  `oauth2-proxy`) requires only configuration changes, not code changes.
+* The security model assumes network isolation or firewalling guarantees that
+  untrusted clients cannot spoof source IPs inside `--trusted-proxy-cidrs`.
+
+== Known Limitations and Evolution
+
+* *Defense in depth in Kubernetes:* Stripping preexisting identity headers at
+  the ingress proxy blocks external spoofing, while combining
+  `--trusted-proxy-cidrs` with a Kubernetes `NetworkPolicy` (restricting `:8080`
+  ingress to the proxy pods and `:9090` to metrics scrapers and kubelet probes)
+  mitigates direct in-cluster ClusterIP bypasses.
+* *Moving beyond CIDR trust:* Because Kubernetes pod IPs are ephemeral and often
+  share a Pod CIDR, IP-based proxy trust is coarse if untrusted workloads
+  coexist in the same CIDR. The logical cryptographic upgrade is
+  proxy-to-upstream mTLS (authenticating the proxy by client certificate) or
+  validating signed short-lived JWTs directly in the service.

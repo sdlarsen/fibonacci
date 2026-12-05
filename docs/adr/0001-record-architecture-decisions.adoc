@@ -1,0 +1,35 @@
+= ADR-0001: Record Architecture Decisions in AsciiDoc
+:status: Accepted
+:date: 2026-12-05
+
+== Context
+
+Although the Fibonacci HTTP service has a small functional surface area, it is
+designed to be operated and maintained in production for five years. Long-lived
+services accumulate trade-offs around API contracts, security boundaries,
+resource limits, and observability that are easy to forget if left only in
+commit messages or chat threads.
+
+== Decision
+
+We record significant architectural decisions in `docs/adr/` as numbered
+AsciiDoc (`.adoc`) documents following Nygard-style ADR structure (`Context`,
+`Decision`, `Consequences`).
+
+AsciiDoc is chosen over Markdown because:
+
+* It integrates directly into Antora-based centralized documentation portals
+  without conversion or structural rewrites.
+* It natively supports semantic admonitions, structured tables, and
+  cross-references while still rendering cleanly in GitHub's repository viewer.
+* Keeping plain numbered `.adoc` files in `docs/adr/` avoids prematurely
+  adding full Antora playbook/module scaffolding (`antora.yml`) to a
+  single-service repository while remaining Antora-compatible if aggregated
+  later.
+
+== Consequences
+
+* New architectural changes affecting API compatibility, auth/trust boundaries,
+  or operational behavior should add a new ADR or supersede an existing one.
+* Reviewers have immediate, versioned context for why constraints (such as
+  `max-n` caps or trusted-proxy enforcement) exist.

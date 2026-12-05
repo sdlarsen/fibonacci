@@ -1,0 +1,53 @@
+= ADR-0002: API Contract and Numeric Bounds
+:status: Accepted
+:date: 2026-12-05
+
+== Context
+
+The service must expose an HTTP API that accepts a number `n` and returns the
+first `n` Fibonacci numbers starting from `0` as a JSON array (for example,
+`n = 5` produces `[0,1,1,2,3]`), and return an appropriate error for negative
+numbers.
+
+Two production concerns apply immediately:
+
+. *Integer overflow and JSON interoperability:* 64-bit signed integers (`int64`)
+  overflow at `F(93)`, unsigned `uint64` overflows at `F(94)`, and standard
+  JSON consumers using IEEE-754 double-precision numbers (such as JavaScript
+  `Number`) lose integer precision above `2^53 - 1` (`9,007,199,254,740,991`).
+  `F(78) = 8,944,394,323,791,464` is the last Fibonacci number representable
+  without precision loss in IEEE-754 `float64`;
+  `F(79) = 14,472,334,024,676,221` exceeds `Number.MAX_SAFE_INTEGER`.
+. *CPU and memory amplification:* Returning the first `n` Fibonacci numbers
+  emits $O(n^2)$ digits in the JSON response payload, creating a trivial
+  denial-of-service vector if `n` is unbounded.
+
+== Decision
+
+. *Endpoint and Path Parameter:* Expose `GET /api/v1/fibonacci/{n}` using Go's
+  standard `net/http.ServeMux` method and path-value routing.
+  * `n = 0` returns HTTP `200 OK` with `[]`.
+  * `n < 0` or non-integer `{n}` returns HTTP `400 Bad Request` with an RFC
+    9457 `application/problem+json` body.
+  * `POST` and other unsupported methods return HTTP `405 Method Not Allowed`.
+. *Tiered Request Bounds:*
+  * Standard callers (and local `--auth-disabled` mode) are capped at
+    `--default-max-n=30` (`F(29) = 514,229`).
+  * Callers holding the configured admin role (`admin` by default) are capped
+    at `--admin-max-n=79` (`F(78) = 8,944,394,323,791,464`), keeping all `79`
+    returned elements within IEEE-754 safe-integer precision.
+. *Arbitrary-Precision Core with Cancellation:* Compute the sequence using
+  `math/big.Int` with periodic `ctx.Err()` checks inside the loop. Even though
+  the default caps sit below `uint64` overflow, using `math/big.Int` ensures
+  operators can safely raise `--admin-max-n` via configuration in the future
+  without silent integer overflow or uninterruptible loops.
+
+== Consequences
+
+* Every JSON number returned under the default `admin-max-n=79` cap is exact in
+  both Go and IEEE-754 JSON parsers, while still encoding as a JSON number per
+  the API specification.
+* Raising `admin-max-n` above `79` is a configuration-only change, though
+  operators accepting that trade-off must ensure downstream consumers use
+  arbitrary-precision JSON number decoders (or switch to a v2 string-encoded
+  endpoint).
