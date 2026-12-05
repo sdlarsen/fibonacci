@@ -217,11 +217,18 @@ func TestServerTrustedProxyRBACMetricsAndAuditLogs(t *testing.T) {
 	if status != http.StatusForbidden {
 		t.Fatalf("alice n=31 status = %d, want 403", status)
 	}
-	if !strings.Contains(forbiddenBody, "forbidden_limit") {
-		t.Fatalf("expected forbidden_limit in body: %s", forbiddenBody)
+	var prob struct {
+		Type   string `json:"type"`
+		Detail string `json:"detail"`
 	}
-	if strings.Contains(forbiddenBody, "admin") || strings.Contains(forbiddenBody, "79") {
-		t.Fatalf("403 detail should not disclose internal admin role or cap: %s", forbiddenBody)
+	if err := json.Unmarshal([]byte(forbiddenBody), &prob); err != nil {
+		t.Fatalf("decode 403 problem body: %v; body=%s", err, forbiddenBody)
+	}
+	if !strings.Contains(prob.Type, "forbidden_limit") {
+		t.Fatalf("expected forbidden_limit in type, got %q", prob.Type)
+	}
+	if strings.Contains(prob.Detail, "admin") || strings.Contains(prob.Detail, "79") {
+		t.Fatalf("403 detail should not disclose internal admin role or cap: %q", prob.Detail)
 	}
 
 	// Admin bob: n=79 allowed, n=80 bad request
