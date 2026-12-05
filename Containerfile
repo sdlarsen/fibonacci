@@ -22,7 +22,4 @@ COPY --from=builder /out/fibonacci /fibonacci
 USER 10001:10001
 EXPOSE 8080 9090
 
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD ["/fibonacci", "healthcheck"]
-
 ENTRYPOINT ["/fibonacci"]
