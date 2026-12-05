@@ -22,10 +22,6 @@ AsciiDoc is chosen over Markdown because:
   without conversion or structural rewrites.
 * It natively supports semantic admonitions, structured tables, and
   cross-references while still rendering cleanly in GitHub's repository viewer.
-* Keeping plain numbered `.adoc` files in `docs/adr/` avoids prematurely
-  adding full Antora playbook/module scaffolding (`antora.yml`) to a
-  single-service repository while remaining Antora-compatible if aggregated
-  later.
 
 == Consequences
 

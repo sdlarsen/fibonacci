@@ -95,8 +95,8 @@ Run the container:
 podman run --rm -p 8080:8080 -p 9090:9090 fibonacci:dev --auth-disabled
 ```
 
-The image contains only `/fibonacci`, runs as non-root `10001:10001`, and uses
-`/fibonacci healthcheck` for `HEALTHCHECK`.
+The image contains only `/fibonacci`, runs as non-root `10001:10001`, and
+exposes HTTP probes on `:9090/healthz` and `:9090/readyz`.
 
 ## API Contract
 
